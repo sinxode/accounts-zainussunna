@@ -144,7 +144,7 @@ export function registerAllTools(
       studentId: uuidSchema,
       name: z.string().min(2).max(120).optional(),
       status: z.enum(['active', 'archived']).optional(),
-      category: z.string().max(60).optional(),
+      notes: z.string().max(300).optional(),
     },
     { readOnlyHint: false, destructiveHint: false },
     wrapTool(user, 'zls_prepare_update_student', (args) => ops.prepareUpdateStudent(args))

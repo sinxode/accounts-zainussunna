@@ -48,8 +48,8 @@ export class ZlsOperationsService {
     const offset = Math.max(0, Math.floor(params.offset ?? 0));
 
     let query = this.db
-      .from('student_balances')
-      .select('student_id, name, enrolment_no, status, current_balance', { count: 'exact' })
+      .from('student_health')
+      .select('id, name, enrolment_no, status, current_balance, health_status, last_transaction_date', { count: 'exact' })
       .order('name', { ascending: true })
       .range(offset, offset + limit - 1);
 
@@ -73,10 +73,12 @@ export class ZlsOperationsService {
       limit,
       offset,
       students: (data || []).map((s) => ({
-        id: s.student_id,
+        id: s.id,
         name: sanitizeUntrustedText(s.name),
         enrolment_no: s.enrolment_no,
         status: s.status,
+        healthStatus: s.health_status,
+        lastTransactionDate: s.last_transaction_date,
         balance: money(Number(s.current_balance || 0)),
       })),
     };
@@ -85,14 +87,14 @@ export class ZlsOperationsService {
   async searchStudents(params: { query: string; limit?: number }) {
     const limit = clampLimit(params.limit, 25, 10);
     const { data, error } = await this.db
-      .from('student_balances')
-      .select('student_id, name, enrolment_no, status, current_balance')
+      .from('student_health')
+      .select('id, name, enrolment_no, status, current_balance')
       .limit(500);
 
     if (error) throw new Error(`DB_ERROR: ${error.message}`);
 
     const candidates = (data || []).map((s) => ({
-      id: s.student_id as string,
+      id: s.id as string,
       name: sanitizeUntrustedText(s.name),
       enrolment_no: s.enrolment_no as string | null,
       status: s.status as string,
@@ -127,7 +129,7 @@ export class ZlsOperationsService {
   async getStudentProfile(studentId: string) {
     const { data: student, error } = await this.db
       .from('students')
-      .select('id, name, enrolment_no, category, status, created_at')
+      .select('id, name, enrolment_no, status, notes, created_at')
       .eq('id', studentId)
       .single();
 
@@ -135,7 +137,7 @@ export class ZlsOperationsService {
 
     const { data: balanceRow } = await this.db
       .from('student_balances')
-      .select('current_balance')
+      .select('current_balance, last_transaction_date, transaction_count')
       .eq('student_id', studentId)
       .maybeSingle();
 
@@ -145,9 +147,11 @@ export class ZlsOperationsService {
         id: student.id,
         name: sanitizeUntrustedText(student.name),
         enrolment_no: student.enrolment_no,
-        category: student.category,
         status: student.status,
+        notes: sanitizeUntrustedText(student.notes),
         created_at: student.created_at,
+        transactionCount: Number(balanceRow?.transaction_count || 0),
+        lastTransactionDate: balanceRow?.last_transaction_date || null,
       },
       balance: money(Number(balanceRow?.current_balance || 0)),
     };
@@ -160,7 +164,7 @@ export class ZlsOperationsService {
     const { data, error, count } = await this.db
       .from('transactions')
       .select(
-        'id, student_id, transaction_type, direction, amount, purpose, transaction_date, is_reversed, reversal_of_id, operation_id',
+        'id, student_id, transaction_type, direction, amount, purpose, transaction_date, is_reversed, reversal_reason, operation_id',
         { count: 'exact' }
       )
       .eq('student_id', params.studentId)
@@ -182,7 +186,7 @@ export class ZlsOperationsService {
         purpose: sanitizeUntrustedText(t.purpose),
         date: t.transaction_date,
         isReversed: Boolean(t.is_reversed),
-        reversalOfId: t.reversal_of_id,
+        reversalReason: sanitizeUntrustedText(t.reversal_reason),
         operationId: t.operation_id,
       })),
     };
@@ -194,7 +198,7 @@ export class ZlsOperationsService {
 
     const { data: txs, error } = await this.db
       .from('transactions')
-      .select('id, transaction_type, direction, amount, purpose, transaction_date, is_reversed, reversal_of_id')
+      .select('id, transaction_type, direction, amount, purpose, transaction_date, is_reversed')
       .eq('student_id', studentId)
       .order('transaction_date', { ascending: true })
       .limit(safeLimit);
@@ -211,7 +215,7 @@ export class ZlsOperationsService {
       const signedPaise = t.direction === 'credit' ? amtPaise : -amtPaise;
       if (t.direction === 'credit') creditsPaise += amtPaise;
       else debitsPaise += amtPaise;
-      if (t.reversal_of_id) reversalsCount += 1;
+      if (t.transaction_type === 'reversal') reversalsCount += 1;
       runningPaise += signedPaise;
 
       return {
@@ -223,7 +227,7 @@ export class ZlsOperationsService {
         delta: money(fromPaise(signedPaise), true),
         runningBalance: money(fromPaise(runningPaise)),
         isReversed: Boolean(t.is_reversed),
-        isCompensatingReversal: Boolean(t.reversal_of_id),
+        isCompensatingReversal: t.transaction_type === 'reversal',
       };
     });
 
@@ -266,7 +270,7 @@ export class ZlsOperationsService {
     let query = this.db
       .from('transactions')
       .select(
-        'id, student_id, transaction_type, direction, amount, purpose, transaction_date, is_reversed, reversal_of_id, operation_id, students(name, enrolment_no)',
+        'id, student_id, transaction_type, direction, amount, purpose, transaction_date, is_reversed, operation_id, students(name, enrolment_no)',
         { count: 'exact' }
       )
       .order('transaction_date', { ascending: false })
@@ -297,7 +301,6 @@ export class ZlsOperationsService {
         purpose: sanitizeUntrustedText(t.purpose),
         date: t.transaction_date,
         isReversed: Boolean(t.is_reversed),
-        reversalOfId: t.reversal_of_id,
         operationId: t.operation_id,
       })),
     };
@@ -340,7 +343,7 @@ export class ZlsOperationsService {
     const { data, error } = await this.db
       .from('transactions')
       .select(
-        'id, student_id, transaction_type, direction, amount, purpose, transaction_date, is_reversed, reversed_at, reversal_reason, reversal_of_id, operation_id, students(name, enrolment_no)'
+        'id, student_id, transaction_type, direction, amount, purpose, transaction_date, is_reversed, reversed_at, reversal_reason, operation_id, students(name, enrolment_no)'
       )
       .eq('id', transactionId)
       .single();
@@ -362,7 +365,7 @@ export class ZlsOperationsService {
         isReversed: Boolean(t.is_reversed),
         reversedAt: t.reversed_at,
         reversalReason: sanitizeUntrustedText(t.reversal_reason),
-        reversalOfId: t.reversal_of_id,
+        reversalOfId: null,
         operationId: t.operation_id,
       },
     };
@@ -375,7 +378,7 @@ export class ZlsOperationsService {
 
     const { data: extLoans, error: extErr } = await this.db
       .from('borrower_loans')
-      .select('id, borrower_id, amount, status, loan_date, notes, borrowers(name)')
+      .select('id, borrower_id, loan_amount, status, loan_date, purpose, borrowers(name)')
       .order('loan_date', { ascending: false })
       .limit(safeLimit);
 
@@ -391,7 +394,7 @@ export class ZlsOperationsService {
     }
 
     const mapped = (extLoans || []).map((l: any) => {
-      const principalPaise = toPaise(Number(l.amount || 0));
+      const principalPaise = toPaise(Number(l.loan_amount || 0));
       const recoveredPaise = recoveredMap.get(l.id) || 0;
       const outstandingPaise = Math.max(0, principalPaise - recoveredPaise);
       return {
@@ -404,7 +407,7 @@ export class ZlsOperationsService {
         outstanding: money(fromPaise(outstandingPaise)),
         status: l.status,
         loanDate: l.loan_date,
-        notes: sanitizeUntrustedText(l.notes),
+        purpose: sanitizeUntrustedText(l.purpose),
       };
     });
 
@@ -424,8 +427,8 @@ export class ZlsOperationsService {
 
   async getDashboardSummary() {
     const { data: balances, error } = await this.db
-      .from('student_balances')
-      .select('student_id, name, status, current_balance');
+      .from('student_health')
+      .select('id, name, status, current_balance');
 
     if (error) throw new Error(`DB_ERROR: ${error.message}`);
 
@@ -470,7 +473,7 @@ export class ZlsOperationsService {
     const bounds = getDayBoundsIso(target, this.tz);
     const { data, error } = await this.db
       .from('transactions')
-      .select('direction, amount, is_reversed, reversal_of_id')
+      .select('direction, amount, is_reversed, transaction_type')
       .gte('transaction_date', bounds.startIso)
       .lte('transaction_date', bounds.endIso);
 
@@ -484,7 +487,7 @@ export class ZlsOperationsService {
       const p = toPaise(Number(t.amount || 0));
       if (t.direction === 'credit') creditsPaise += p;
       else debitsPaise += p;
-      if (t.reversal_of_id || t.is_reversed) reversalsCount += 1;
+      if (t.transaction_type === 'reversal') reversalsCount += 1;
     }
 
     return {
@@ -504,7 +507,7 @@ export class ZlsOperationsService {
     const bounds = getMonthBounds(year, month, this.tz);
     const { data, error } = await this.db
       .from('transactions')
-      .select('direction, amount, is_reversed, reversal_of_id')
+      .select('direction, amount, is_reversed, transaction_type')
       .gte('transaction_date', bounds.startIso)
       .lte('transaction_date', bounds.endIso);
 
@@ -518,7 +521,7 @@ export class ZlsOperationsService {
       const p = toPaise(Number(t.amount || 0));
       if (t.direction === 'credit') creditsPaise += p;
       else debitsPaise += p;
-      if (t.reversal_of_id || t.is_reversed) reversalsCount += 1;
+      if (t.transaction_type === 'reversal') reversalsCount += 1;
     }
 
     return {
@@ -603,8 +606,8 @@ export class ZlsOperationsService {
   async getNegativeBalances(limit = 50) {
     const safeLimit = clampLimit(limit, this.ctx.maxPageSize, 50);
     const { data, error } = await this.db
-      .from('student_balances')
-      .select('student_id, name, enrolment_no, status, current_balance')
+      .from('student_health')
+      .select('id, name, enrolment_no, status, current_balance')
       .lt('current_balance', 0)
       .order('current_balance', { ascending: true })
       .limit(safeLimit);
@@ -618,7 +621,7 @@ export class ZlsOperationsService {
       count: data?.length ?? 0,
       totalDeficit: money(fromPaise(totalDeficitPaise), true),
       students: (data || []).map((s) => ({
-        id: s.student_id,
+        id: s.id,
         name: sanitizeUntrustedText(s.name),
         enrolment_no: s.enrolment_no,
         status: s.status,
@@ -631,9 +634,9 @@ export class ZlsOperationsService {
     const [txRes, balRes] = await Promise.all([
       this.db
         .from('transactions')
-        .select('id, student_id, amount, direction, operation_id, is_reversed, reversal_of_id')
+        .select('id, student_id, amount, direction, operation_id, is_reversed, transaction_type')
         .limit(1000),
-      this.db.from('student_balances').select('student_id, name, current_balance'),
+      this.db.from('student_health').select('id, name, current_balance'),
     ]);
 
     if (txRes.error) throw new Error(`DB_ERROR: ${txRes.error.message}`);
@@ -641,7 +644,7 @@ export class ZlsOperationsService {
 
     const txs = txRes.data || [];
     const lackingOpId = txs.filter((t) => !t.operation_id).length;
-    const legacyFlagged = txs.filter((t) => t.is_reversed && !t.reversal_of_id).length;
+    const legacyFlagged = txs.filter((t) => t.is_reversed && t.transaction_type !== 'reversal').length;
     const overdrawnCount = (balRes.data || []).filter((b) => Number(b.current_balance || 0) < 0).length;
 
     const exceptions: Array<{
@@ -728,12 +731,12 @@ export class ZlsOperationsService {
 
   // ---------- STAGE 1: PREPARE CONTROLLED & FINANCIAL WRITES ----------
 
-  async prepareUpdateStudent(params: { studentId: string; name?: string; status?: string; category?: string }) {
+  async prepareUpdateStudent(params: { studentId: string; name?: string; status?: string; notes?: string }) {
     const current = await this.getStudentProfile(params.studentId);
     const proposed = {
       name: params.name?.trim() || current.student.name,
       status: params.status || current.student.status,
-      category: params.category ?? current.student.category,
+      notes: params.notes ?? current.student.notes,
     };
     const { confirmationToken, record } = await this.ctx.confirmations.prepare(
       {
@@ -741,11 +744,11 @@ export class ZlsOperationsService {
         actionType: 'update_student',
         operationLevel: 2,
         params: { studentId: params.studentId, ...proposed },
-        expectedState: { name: current.student.name, status: current.student.status, category: current.student.category },
+        expectedState: { name: current.student.name, status: current.student.status, notes: current.student.notes },
         previewSummary: {
           action: 'Update Student Master Record',
           studentId: params.studentId,
-          before: { name: current.student.name, status: current.student.status, category: current.student.category },
+          before: { name: current.student.name, status: current.student.status, notes: current.student.notes },
           after: proposed,
         },
       },
@@ -958,17 +961,17 @@ export class ZlsOperationsService {
         this.ctx.confirmations.assertStateUnchanged(record, {
           name: current.student.name,
           status: current.student.status,
-          category: current.student.category,
+          notes: current.student.notes,
         });
         const { data, error } = await this.db
           .from('students')
           .update({
             name: record.params.name,
             status: record.params.status,
-            category: record.params.category,
+            notes: record.params.notes,
           })
           .eq('id', studentId)
-          .select('id, name, status, category')
+          .select('id, name, status, notes')
           .single();
         if (error) throw new Error(`DB_ERROR: ${error.message}`);
         rpcResult = { success: true, updatedStudent: data };

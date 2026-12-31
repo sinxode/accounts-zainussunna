@@ -30,7 +30,7 @@ function createMockSupabase(fixtures: {
     };
     const rowsFor = () => {
       if (table === 'students') return fixtures.students || [];
-      if (table === 'student_balances') return fixtures.balances || [];
+      if (table === 'student_balances' || table === 'student_health') return fixtures.balances || [];
       if (table === 'transactions') return fixtures.transactions || [];
       return [];
     };
