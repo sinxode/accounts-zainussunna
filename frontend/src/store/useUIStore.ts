@@ -25,6 +25,7 @@ interface UIState {
   pendingSequence: string | null;
   isSearchOpen: boolean;
   isNotificationDrawerOpen: boolean;
+  isAiCopilotOpen: boolean;
   activeModal: 'deposit' | 'withdrawal' | 'storeBill' | 'distribution' | 'collection' | 'borrower' | 'recovery' | 'adjustment' | 'addStudent' | 'branch' | 'template' | 'batch' | 'event' | 'printExport' | null;
   selectedStudentId: string | null;
   selectedBatchId: string | null;
@@ -41,6 +42,7 @@ interface UIState {
   setPendingSequence: (seq: string | null) => void;
   setSearchOpen: (open: boolean) => void;
   setNotificationDrawerOpen: (open: boolean) => void;
+  setAiCopilotOpen: (open: boolean) => void;
   setActiveModal: (modal: UIState['activeModal'], studentId?: string) => void;
   setSelectedBatchId: (id: string | null) => void;
   setSelectedPresetId: (id: string | null) => void;
@@ -59,6 +61,7 @@ export const useUIStore = create<UIState>((set) => ({
   pendingSequence: null,
   isSearchOpen: false,
   isNotificationDrawerOpen: false,
+  isAiCopilotOpen: false,
   activeModal: null,
   selectedStudentId: null,
   selectedBatchId: null,
@@ -75,6 +78,7 @@ export const useUIStore = create<UIState>((set) => ({
   setPendingSequence: (seq) => set({ pendingSequence: seq }),
   setSearchOpen: (open) => set({ isSearchOpen: open }),
   setNotificationDrawerOpen: (open) => set({ isNotificationDrawerOpen: open }),
+  setAiCopilotOpen: (open) => set({ isAiCopilotOpen: open }),
   setActiveModal: (modal, studentId) => set({ activeModal: modal, selectedStudentId: studentId || null, currentWizardStep: 1 }),
   setSelectedBatchId: (id) => set({ selectedBatchId: id }),
   setSelectedPresetId: (id) => set({ selectedPresetId: id }),
@@ -88,6 +92,7 @@ export const useUIStore = create<UIState>((set) => ({
     pendingSequence: null,
     isSearchOpen: false, 
     isNotificationDrawerOpen: false,
+    isAiCopilotOpen: false,
     activeModal: null,
     selectedStudentId: null,
     selectedBatchId: null,

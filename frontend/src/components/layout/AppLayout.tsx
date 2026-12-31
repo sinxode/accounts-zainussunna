@@ -6,6 +6,7 @@ import { CommandPalette } from '../ui/CommandPalette';
 import { ShortcutReferenceModal } from '../ui/ShortcutReferenceModal';
 import { SequenceIndicator } from '../ui/SequenceIndicator';
 import { NotificationDrawer } from './NotificationDrawer';
+import { ZlsAiCopilotDrawer } from '../ai/ZlsAiCopilotDrawer';
 import { DrawerManager } from '../operations/drawers/DrawerManager';
 import { ConfirmationModal } from '../ui/ConfirmationModal';
 import styles from './AppLayout.module.scss';
@@ -53,6 +54,7 @@ export const AppLayout: React.FC = () => {
       <ShortcutReferenceModal />
       <SequenceIndicator />
       <NotificationDrawer />
+      <ZlsAiCopilotDrawer />
       <DrawerManager />
       <BottomActionBar />
 

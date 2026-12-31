@@ -4,7 +4,8 @@ import {
   ArrowDownLeft, 
   ArrowLeftRight, 
   Wallet,
-  ChevronRight
+  ChevronRight,
+  Sparkles
 } from 'lucide-react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -13,6 +14,7 @@ import { Button } from '../components/ui/Button';
 import { TransactionRow } from '../components/ui/TransactionRow';
 import { Skeleton } from '../components/ui/Skeleton';
 import { useOperationsDrawer } from '../components/operations/drawers/OperationsDrawerContext';
+import { useUIStore } from '../store/useUIStore';
 import { studentService, borrowerService, transactionService } from '../lib/services';
 import { reportingService } from '../lib/reportingService';
 import styles from './Dashboard.module.scss';
@@ -21,6 +23,7 @@ import { clsx } from 'clsx';
 export const Dashboard: React.FC = () => {
   const navigate = useNavigate();
   const { openDrawer } = useOperationsDrawer();
+  const { setAiCopilotOpen } = useUIStore();
 
   // Authoritative Queries
   const { data: healthSummary = [], isLoading: healthLoading } = useQuery({
@@ -139,6 +142,14 @@ export const Dashboard: React.FC = () => {
                 onClick={() => openDrawer('internal')}
               >
                 Transfer
+              </Button>
+              <Button 
+                variant="hero-outline" 
+                size="md"
+                icon={<Sparkles size={15} strokeWidth={2} />}
+                onClick={() => setAiCopilotOpen(true)}
+              >
+                Ask AI
               </Button>
             </div>
           </div>
