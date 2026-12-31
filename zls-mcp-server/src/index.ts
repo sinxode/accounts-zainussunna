@@ -47,7 +47,13 @@ export function buildHttpApp() {
   a.use(
     cors({
       origin: (origin, cb) => {
-        if (!origin || config.allowedOrigins.includes(origin) || config.nodeEnv !== 'production') {
+        if (
+          !origin ||
+          origin === config.publicBaseUrl ||
+          origin.endsWith('.vercel.app') && origin.includes('zls-mcp-server') ||
+          config.allowedOrigins.includes(origin) ||
+          config.nodeEnv !== 'production'
+        ) {
           cb(null, true);
           return;
         }

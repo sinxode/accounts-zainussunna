@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import { ZlsMcpConfig } from '../config.js';
 import {
@@ -23,7 +23,60 @@ interface AuthCodeRecord {
 }
 
 const authCodes = new Map<string, AuthCodeRecord>();
+const usedCodeHashes = new Set<string>();
 const registeredClients = new Map<string, { clientId: string; redirectUris: string[]; clientName: string }>();
+
+function sealAuthCode(record: AuthCodeRecord, secret: string): string {
+  const key = createHash('sha256').update(secret).digest();
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const plaintext = JSON.stringify({
+    c: record.clientId,
+    r: record.redirectUri,
+    cc: record.codeChallenge,
+    cm: record.codeChallengeMethod,
+    s: record.scope,
+    at: record.accessToken,
+    rt: record.refreshToken,
+    u: record.userId,
+    e: record.expiresAt,
+  });
+  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `zlscode_${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
+}
+
+function openAuthCode(code: string, secret: string): AuthCodeRecord | null {
+  if (!code.startsWith('zlscode_')) return null;
+  const parts = code.slice('zlscode_'.length).split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const [ivB64, tagB64, dataB64] = parts;
+    const key = createHash('sha256').update(secret).digest();
+    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(ivB64, 'base64url'));
+    decipher.setAuthTag(Buffer.from(tagB64, 'base64url'));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(dataB64, 'base64url')),
+      decipher.final(),
+    ]).toString('utf8');
+    const p = JSON.parse(decrypted);
+    return {
+      code,
+      clientId: p.c,
+      redirectUri: p.r,
+      codeChallenge: p.cc,
+      codeChallengeMethod: p.cm,
+      scope: p.s,
+      accessToken: p.at,
+      refreshToken: p.rt,
+      userId: p.u,
+      expiresAt: p.e,
+      used: false,
+    };
+  } catch {
+    return null;
+  }
+}
 
 function base64UrlSha256(input: string): string {
   return createHash('sha256').update(input).digest('base64url');
@@ -222,9 +275,8 @@ export function createOAuthRouter(config: ZlsMcpConfig): Router {
         return;
       }
 
-      const code = `zlscode_${randomBytes(24).toString('hex')}`;
-      authCodes.set(code, {
-        code,
+      const rawRecord: AuthCodeRecord = {
+        code: '',
         clientId,
         redirectUri,
         codeChallenge,
@@ -235,7 +287,10 @@ export function createOAuthRouter(config: ZlsMcpConfig): Router {
         userId: data.user.id,
         expiresAt: Date.now() + 120_000, // 2-minute TTL
         used: false,
-      });
+      };
+      const code = sealAuthCode(rawRecord, config.confirmationHmacSecret);
+      rawRecord.code = code;
+      authCodes.set(code, rawRecord);
 
       const target = new URL(redirectUri);
       target.searchParams.set('code', code);
@@ -255,7 +310,13 @@ export function createOAuthRouter(config: ZlsMcpConfig): Router {
       const codeVerifier = String(req.body?.code_verifier || '');
       const redirectUri = String(req.body?.redirect_uri || '');
 
-      const record = authCodes.get(code);
+      const codeHash = createHash('sha256').update(code).digest('hex');
+      if (usedCodeHashes.has(codeHash)) {
+        res.status(400).json({ error: 'invalid_grant', error_description: 'Authorization code already used.' });
+        return;
+      }
+
+      const record = authCodes.get(code) || openAuthCode(code, config.confirmationHmacSecret);
       if (!record || record.used || record.expiresAt < Date.now()) {
         res.status(400).json({ error: 'invalid_grant', error_description: 'Authorization code invalid or expired.' });
         return;
@@ -271,6 +332,7 @@ export function createOAuthRouter(config: ZlsMcpConfig): Router {
       }
 
       record.used = true;
+      usedCodeHashes.add(codeHash);
       authCodes.set(code, record);
 
       res.json({
