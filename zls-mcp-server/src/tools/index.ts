@@ -138,6 +138,18 @@ export function registerAllTools(
   );
 
   server.tool(
+    'zls_prepare_create_student',
+    'Stage 1 (Level 2 Write): Validate and preview creating a new student record. Returns a single-use confirmation token.',
+    {
+      name: z.string().min(2).max(120),
+      enrolment_no: z.string().max(40).optional(),
+      notes: z.string().max(300).optional(),
+    },
+    { readOnlyHint: false, destructiveHint: false },
+    wrapTool(user, 'zls_prepare_create_student', (args) => ops.prepareCreateStudent(args))
+  );
+
+  server.tool(
     'zls_prepare_update_student',
     'Stage 1 (Level 2 Write): Validate and preview updating student master details (e.g., name/status). Requires exact student UUID and returns a single-use confirmation token.',
     {
@@ -235,6 +247,19 @@ export function registerAllTools(
   );
 
   // ---------- MODULE C: LOANS ----------
+
+  server.tool(
+    'zls_prepare_record_repayment',
+    'Stage 1 (Level 3 Financial): Prepare recording an external borrower loan recovery via rpc_record_borrower_recovery.',
+    {
+      loanId: uuidSchema,
+      amount: z.number().positive(),
+      recoveryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      notes: z.string().max(300).optional(),
+    },
+    { readOnlyHint: false, destructiveHint: false },
+    wrapTool(user, 'zls_prepare_record_repayment', (args) => ops.prepareRecordRepayment(args))
+  );
 
   server.tool(
     'zls_list_loans',
@@ -361,6 +386,17 @@ export function registerAllTools(
         isWrite: t.isWrite,
       })),
     }))
+  );
+
+  server.tool(
+    'zls_prepare_assign_role',
+    'Stage 1 (Level 3 Admin): Prepare assigning a user role (owner/manager/staff) via trusted admin_set_user_role RPC. Owner/Super Admin only.',
+    {
+      targetUserId: uuidSchema,
+      newRole: z.enum(['owner', 'manager', 'staff']),
+    },
+    { readOnlyHint: false, destructiveHint: true },
+    wrapTool(user, 'zls_prepare_assign_role', (args) => ops.prepareAssignRole(args))
   );
 
   server.tool(

@@ -731,6 +731,128 @@ export class ZlsOperationsService {
 
   // ---------- STAGE 1: PREPARE CONTROLLED & FINANCIAL WRITES ----------
 
+  async prepareCreateStudent(params: { name: string; enrolment_no?: string; notes?: string }) {
+    const cleanName = params.name.trim();
+    if (cleanName.length < 2) {
+      throw new Error('INVALID_ARGUMENT: Student name must be at least 2 characters');
+    }
+    const { confirmationToken, record } = await this.ctx.confirmations.prepare(
+      {
+        userId: this.ctx.user.userId,
+        actionType: 'create_student',
+        operationLevel: 2,
+        params: {
+          name: cleanName,
+          enrolment_no: params.enrolment_no?.trim() || null,
+          notes: params.notes?.trim() || null,
+        },
+        expectedState: { name: cleanName, enrolment_no: params.enrolment_no?.trim() || null },
+        previewSummary: {
+          action: 'Create New Student Record',
+          name: cleanName,
+          enrolment_no: params.enrolment_no?.trim() || null,
+          notes: params.notes?.trim() || null,
+        },
+      },
+      this.db
+    );
+    return {
+      stage: 'confirmation_required',
+      confirmationToken,
+      operationId: record.operationId,
+      expiresAt: record.expiresAt,
+      preview: record.previewSummary,
+    };
+  }
+
+  async prepareRecordRepayment(params: { loanId: string; amount: number; recoveryDate?: string; notes?: string }) {
+    if (!isValidTwoDecimalPositive(params.amount)) {
+      throw new Error('INVALID_ARGUMENT: Repayment amount must be positive with at most 2 decimal places');
+    }
+    const { data: loan, error } = await this.db
+      .from('borrower_loans')
+      .select('id, loan_amount, status, borrowers(name)')
+      .eq('id', params.loanId)
+      .single();
+    if (error || !loan) {
+      throw new Error('NOT_FOUND: Loan not found or not authorized');
+    }
+    const { data: recs } = await this.db.from('recoveries').select('amount').eq('loan_id', params.loanId);
+    const recoveredPaise = sumPaise((recs || []).map((r: any) => Number(r.amount || 0)));
+    const principalPaise = toPaise(Number((loan as any).loan_amount || 0));
+    const outstandingPaise = Math.max(0, principalPaise - recoveredPaise);
+    const amtPaise = toPaise(params.amount);
+    if (amtPaise > outstandingPaise) {
+      throw new Error(`INVALID_ARGUMENT: Amount exceeds outstanding balance of ${money(fromPaise(outstandingPaise)).formatted}`);
+    }
+
+    const { confirmationToken, record } = await this.ctx.confirmations.prepare(
+      {
+        userId: this.ctx.user.userId,
+        actionType: 'record_repayment',
+        operationLevel: 3,
+        params: {
+          loanId: params.loanId,
+          amount: params.amount,
+          recoveryDate: params.recoveryDate || todayInTimezone(this.tz),
+          notes: params.notes?.trim() || null,
+        },
+        expectedState: { loanId: params.loanId, outstandingPaise },
+        previewSummary: {
+          action: 'Record External Borrower Recovery',
+          loanId: params.loanId,
+          borrowerName: sanitizeUntrustedText((loan as any).borrowers?.name),
+          amount: money(params.amount),
+          currentOutstanding: money(fromPaise(outstandingPaise)),
+          expectedOutstandingAfter: money(fromPaise(outstandingPaise - amtPaise)),
+        },
+      },
+      this.db
+    );
+    return {
+      stage: 'confirmation_required',
+      confirmationToken,
+      operationId: record.operationId,
+      expiresAt: record.expiresAt,
+      preview: record.previewSummary,
+    };
+  }
+
+  async prepareAssignRole(params: { targetUserId: string; newRole: 'owner' | 'manager' | 'staff' }) {
+    const { data: target, error } = await this.db
+      .from('profiles')
+      .select('id, full_name, role, is_active')
+      .eq('id', params.targetUserId)
+      .single();
+    if (error || !target) {
+      throw new Error('NOT_FOUND: Target user profile not found');
+    }
+    const { confirmationToken, record } = await this.ctx.confirmations.prepare(
+      {
+        userId: this.ctx.user.userId,
+        actionType: 'assign_role',
+        operationLevel: 3,
+        params: { targetUserId: params.targetUserId, newRole: params.newRole },
+        expectedState: { targetUserId: params.targetUserId, currentRole: target.role },
+        previewSummary: {
+          action: 'Assign User Role',
+          targetUserId: params.targetUserId,
+          fullName: sanitizeUntrustedText(target.full_name),
+          beforeRole: target.role,
+          afterRole: params.newRole,
+        },
+      },
+      this.db
+    );
+    return {
+      stage: 'confirmation_required',
+      confirmationToken,
+      operationId: record.operationId,
+      expiresAt: record.expiresAt,
+      preview: record.previewSummary,
+    };
+  }
+
   async prepareUpdateStudent(params: { studentId: string; name?: string; status?: string; notes?: string }) {
     const current = await this.getStudentProfile(params.studentId);
     const proposed = {
@@ -955,7 +1077,36 @@ export class ZlsOperationsService {
     try {
       let rpcResult: Record<string, unknown>;
 
-      if (record.actionType === 'update_student') {
+      if (record.actionType === 'create_student') {
+        const { data, error } = await this.db
+          .from('students')
+          .insert({
+            name: record.params.name,
+            enrolment_no: record.params.enrolment_no || null,
+            notes: record.params.notes || null,
+            status: 'active',
+          })
+          .select('id, name, enrolment_no, status, notes')
+          .single();
+        if (error) throw new Error(`DB_ERROR: ${error.message}`);
+        rpcResult = { success: true, createdStudent: data };
+      } else if (record.actionType === 'record_repayment') {
+        const { data, error } = await this.db.rpc('rpc_record_borrower_recovery', {
+          p_loan_id: record.params.loanId,
+          p_amount: record.params.amount,
+          p_recovery_date: record.params.recoveryDate,
+          p_notes: record.params.notes || null,
+        });
+        if (error) throw new Error(`RPC_ERROR: ${error.message}`);
+        rpcResult = data as Record<string, unknown>;
+      } else if (record.actionType === 'assign_role') {
+        const { data, error } = await this.db.rpc('admin_set_user_role', {
+          p_target_user_id: record.params.targetUserId,
+          p_new_role: record.params.newRole,
+        });
+        if (error) throw new Error(`RPC_ERROR: ${error.message}`);
+        rpcResult = data as Record<string, unknown>;
+      } else if (record.actionType === 'update_student') {
         const studentId = String(record.params.studentId);
         const current = await this.getStudentProfile(studentId);
         this.ctx.confirmations.assertStateUnchanged(record, {
